@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>コンビニ経営ゲーム</title>
+<style>
+  body {
+    margin:0; padding:0; font-family: sans-serif;
+    user-select:none;
+    overflow-x: hidden;
+  }
+  #header {
+    position: fixed; top:0; left:0; right:0; height:40px;
+    background: #333; color:#eee; line-height:40px; padding:0 10px;
+    font-weight: bold;
+    display: flex;
+    justify-content: space-between;
+  }
+  #timeDisplay {
+    font-size: 16px;
+  }
+  #moneyDisplay {
+    font-size: 16px;
+  }
+  #store {
+    position: fixed; top:40px; bottom:60px; left:0; right:0;
+    background: #eef;
+    display: flex;
+    padding: 10px;
+    gap: 10px;
+    box-sizing: border-box;
+  }
+  .column {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .shelf {
+    background: #ddd;
+    border: 2px solid #aaa;
+    border-radius: 5px;
+    height: 60px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    white-space: pre-line;
+    font-size: 12px;
+    cursor: default;
+    user-select:none;
+  }
+  .shelf.purchased {
+    background: #fff;
+    border-color: #66a;
+    cursor: pointer;
+  }
+  #buttons {
+    position: fixed; bottom:0; left:0; right:0; height:60px;
+    background: #222; display: flex; justify-content: center; gap: 20px; align-items: center;
+  }
+  button {
+    font-size: 16px;
+    padding: 8px 16px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    user-select:none;
+  }
+  button:active {
+    transform: scale(0.98);
+  }
+  #customerArea {
+    position: fixed; top:40px; bottom:60px; left:0; right:0;
+    pointer-events:none;
+  }
+  .customer {
+    position: absolute;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: red;
+    pointer-events:none;
+  }
+  /* モーダル */
+  #modalBg {
+    display: none;
+    position: fixed;
+    top:0; left:0; right:0; bottom:0;
+    background: rgba(0,0,0,0.5);
+    justify-content: center;
+    align-items: center;
+    z-index: 1000;
+  }
+  #modal {
+    background: white;
+    border-radius: 10px;
+    padding: 20px;
+    width: 90%;
+    max-width: 400px;
+    max-height: 80vh;
+    overflow-y: auto;
+    user-select:none;
+  }
+  #modal h2 {
+    margin-top: 0;
+    margin-bottom: 10px;
+    font-size: 20px;
+  }
+  #modal ul {
+    list-style:none;
+    padding: 0;
+    margin: 0 0 20px 0;
+  }
+  #modal li {
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border: 1px solid #666;
+    border-radius: 6px;
+    cursor: pointer;
+    user-select:none;
+  }
+  #modal li:hover, #modal li:focus {
+    background: #aaf;
+    outline: none;
+  }
+  #modalCloseBtn {
+    background: #66a;
+    color: white;
+    border:none;
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    user-select:none;
+  }
+  #modalCloseBtn:focus {
+    outline: 2px solid #005;
+  }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <div id="timeDisplay">日数: 1</div>
+  <div id="moneyDisplay">所持金: 1,000,000 円</div>
+</div>
+
+<div id="store">
+  <div class="column" id="booksColumn"></div>
+  <div class="column" id="normalColumn"></div>
+  <div class="column" id="coldColumn"></div>
+</div>
+
+<div id="buttons">
+  <button id="btnShelfBuy">棚購入 (5万円)</button>
+  <button id="btnItemBuy">商品購入 (10個単位)</button>
+  <button id="btnOwnedItems">所持商品配置</button>
+</div>
+
+<div id="customerArea"></div>
+
+<!-- モーダル -->
+<div id="modalBg" aria-hidden="true">
+  <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">
+    <h2 id="modalTitle">タイトル</h2>
+    <ul id="modalList" tabindex="0"></ul>
+    <button id="modalCloseBtn" aria-label="閉じる">閉じる</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // 定数
+  const DAY_SECONDS = 600; // 1日を600秒(10分)に設定
+  const MAINTENANCE_FEE_PER_DAY = 10000; // 1日1万円の維持費
+  const SHELF_PURCHASE_COST = 50000; // 棚購入費5万円
+  const MAX_ITEMS_PER_SHELF = 10;
+
+  // 商品データ (idはindex)
+  const BOOK_PRODUCTS = [
+    {id:0, name:"小説", cost:300, price:600},
+    {id:1, name:"漫画", cost:250, price:500},
+    {id:2, name:"雑誌", cost:200, price:400},
+    {id:3, name:"参考書", cost:400, price:800},
+    {id:4, name:"写真集", cost:350, price:700}
+  ];
+  const NORMAL_PRODUCTS = [
+    {id:0, name:"おにぎり", cost:100, price:200},
+    {id:1, name:"弁当", cost:250, price:500},
+    {id:2, name:"お菓子", cost:120, price:240},
+    {id:3, name:"パン", cost:150, price:300},
+    {id:4, name:"カップ麺", cost:180, price:360},
+    {id:5, name:"ジュース", cost:100, price:200},
+    {id:6, name:"コーヒー", cost:120, price:240},
+    {id:7, name:"お茶", cost:90, price:180},
+    {id:8, name:"スナック", cost:130, price:260},
+    {id:9, name:"チョコ", cost:140, price:280}
+  ];
+  const COLD_PRODUCTS = [
+    {id:0, name:"アイス", cost:150, price:300},
+    {id:1, name:"ジュース冷", cost:120, price:240},
+    {id:2, name:"ヨーグルト", cost:200, price:400},
+    {id:3, name:"ビール", cost:300, price:600},
+    {id:4, name:"冷菓", cost:180, price:360}
+  ];
+
+  // 棚データ（12個、3列）
+  const SHELF_ROWS = 4;
+  const SHELF_TYPE_NAMES = {book:"本棚", normal:"商品棚", cold:"冷蔵棚"};
+  // type順で4個ずつ
+  let shelves = [];
+  for(let i=0; i<12; i++){
+    let type = i < 4 ? "book" : (i < 8 ? "normal" : "cold");
+    shelves.push({type, purchased:false, items:[]});
+  }
+
+  // 状態
+  let money = 1000000; // 100万円スタート
+  let dayCount = 1;
+  let elapsedSeconds = 0;
+
+  // 所持商品（type, productId, count）
+  let ownedItems = [];
+
+  // DOM
+  const timeDisplay = document.getElementById("timeDisplay");
+  const moneyDisplay = document.getElementById("moneyDisplay");
+  const booksColumn = document.getElementById("booksColumn");
+  const normalColumn = document.getElementById("normalColumn");
+  const coldColumn = document.getElementById("coldColumn");
+  const btnShelfBuy = document.getElementById("btnShelfBuy");
+  const btnItemBuy = document.getElementById("btnItemBuy");
+  const btnOwnedItems = document.getElementById("btnOwnedItems");
+  const modalBg = document.getElementById("modalBg");
+  const modalTitle = document.getElementById("modalTitle");
+  const modalList = document.getElementById("modalList");
+  const modalCloseBtn = document.getElementById("modalCloseBtn");
+  const customerArea = document.getElementById("customerArea");
+
+  // --- ユーティリティ ---
+  function toLocaleStr(num){
+    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  // --- 棚表示 ---
+  function formatShelfDisplay(shelf){
+    if(!shelf.purchased) return "未購入";
+    if(shelf.items.length === 0) return SHELF_TYPE_NAMES[shelf.type] + "\n空き";
+    let line = SHELF_TYPE_NAMES[shelf.type] + "\n";
+    let parts = shelf.items.map(item => {
+      let prod = getProductByTypeAndId(shelf.type, item.productId);
+      return `${prod.name}(${item.count})`;
+    });
+    line += parts.join(", ");
+    return line;
+  }
+
+  function getProductByTypeAndId(type,id){
+    if(type === "book") return BOOK_PRODUCTS.find(p => p.id === id);
+    if(type === "normal") return NORMAL_PRODUCTS.find(p => p.id === id);
+    if(type === "cold") return COLD_PRODUCTS.find(p => p.id === id);
+    return null;
+  }
+
+  function findOwnedItemIndex(type, productId){
+    return ownedItems.findIndex(item => item.type === type && item.productId === productId);
+  }
+
+  function renderShelves(){
+    booksColumn.innerHTML = "";
+    normalColumn.innerHTML = "";
+    coldColumn.innerHTML = "";
+
+    for(let i=0; i<SHELF_ROWS; i++){
+      renderShelf(i, booksColumn);
+      renderShelf(i + SHELF_ROWS, normalColumn);
+      renderShelf(i + SHELF_ROWS*2, coldColumn);
+    }
+  }
+
+  function renderShelf(index, parent){
+    let shelf = shelves[index];
+    let div = document.createElement("div");
+    div.className = "shelf";
+    if(shelf.purchased) div.classList.add("purchased");
+    div.textContent = formatShelfDisplay(shelf);
+    div.title = formatShelfDisplay(shelf).replace("\n", " ");
+    div.style.whiteSpace = "pre-line";
+
+    if(shelf.purchased){
+      div.style.cursor = "pointer";
+      div.onclick = () => {
+        openShelfPlacementModal(index);
+      };
+    } else {
+      div.style.cursor = "default";
+      div.onclick = null;
+    }
+    parent.appendChild(div);
+  }
+
+  // --- モーダル ---
+  function openModal(title, list, onSelect){
+    modalTitle.textContent = title;
+    modalList.innerHTML = "";
+    list.forEach(item => {
+      let li = document.createElement("li");
+      // 商品購入時に仕入価格・販売価格を表示
+      if(item.cost !== undefined && item.price !== undefined){
+        li.textContent = `${item.name} (仕入価格: ${item.cost}円, 販売価格: ${item.price}円)`;
+      } else if(item.shelfIndex !== undefined){
+        li.textContent = item.name;
+      } else {
+        li.textContent = item.name;
+      }
+      li.tabIndex = 0;
+      li.style.userSelect = "none";
+      li.addEventListener("click", () => onSelect(item));
+      li.addEventListener("keypress", e => {
+        if(e.key === "Enter" || e.key === " ") onSelect(item);
+      });
+      modalList.appendChild(li);
+    });
+    modalBg.style.display = "flex";
+    modalBg.setAttribute("aria-hidden", "false");
+  }
+  function closeModal(){
+    modalBg.style.display = "none";
+    modalBg.setAttribute("aria-hidden", "true");
+  }
+  modalCloseBtn.onclick = closeModal;
+  modalCloseBtn.addEventListener("keypress", e => {
+    if(e.key === "Enter" || e.key === " ") closeModal();
+  });
+
+  // --- ボタン ---
+  btnShelfBuy.onclick = () => {
+    let candidates = shelves
+      .map((shelf,i) => ({...shelf, index:i}))
+      .filter(shelf => !shelf.purchased)
+      .map(shelf => ({name: `${SHELF_TYPE_NAMES[shelf.type]} (${shelf.index + 1}番棚) ${toLocaleStr(SHELF_PURCHASE_COST)}円`, shelfIndex:shelf.index}));
+
+    if(candidates.length === 0){
+      alert("全ての棚は購入済みです。");
+      return;
+    }
+
+    openModal("棚を購入する", candidates, sel => {
+      let idx = sel.shelfIndex;
+      if(money < SHELF_PURCHASE_COST){
+        alert("所持金が不足しています。");
+        return;
+      }
+      shelves[idx].purchased = true;
+      money -= SHELF_PURCHASE_COST;
+      updateMoneyDisplay();
+      renderShelves();
+      closeModal();
+    });
+  };
+
+  btnItemBuy.onclick = () => {
+    // 商品購入画面：全商品をまとめて表示
+    const allProducts = [
+      ...BOOK_PRODUCTS.map(p => ({...p, type:"book"})),
+      ...NORMAL_PRODUCTS.map(p => ({...p, type:"normal"})),
+      ...COLD_PRODUCTS.map(p => ({...p, type:"cold"}))
+    ];
+    openModal("商品を購入する (10個単位)", allProducts, sel => {
+      const cost = sel.cost * 10;
+      if(money < cost){
+        alert("所持金が不足しています。");
+        return;
+      }
+      let idx = findOwnedItemIndex(sel.type, sel.id);
+      if(idx < 0){
+        ownedItems.push({type: sel.type, productId: sel.id, count: 10});
+      } else {
+        ownedItems[idx].count += 10;
+      }
+      money -= cost;
+      updateMoneyDisplay();
+      closeModal();
+    });
+  };
+
+  btnOwnedItems.onclick = () => {
+    if(ownedItems.length === 0){
+      alert("所持商品がありません。");
+      return;
+    }
+    let list = ownedItems.map(item => {
+      let prod = getProductByTypeAndId(item.type, item.productId);
+      return {name:`${prod.name} (${item.count}個)`, ...item};
+    });
+    openModal("所持商品から棚に配置", list, sel => {
+      closeModal();
+      openShelfPlacementModalByTypeAndProduct(sel.type, sel.productId);
+    });
+  };
+
+  // 棚に商品配置モーダル
+  function openShelfPlacementModal(shelfIndex){
+    let shelf = shelves[shelfIndex];
+    let candidates = ownedItems.filter(item => item.type === shelf.type && item.count > 0).map(item => {
+      let prod = getProductByTypeAndId(item.type, item.productId);
+      return {name:`${prod.name} (${item.count}個)`, productId: item.productId, count: item.count};
+    });
+    if(candidates.length === 0){
+      alert("この棚に配置できる所持商品がありません。");
+      return;
+    }
+    openModal(`棚${shelfIndex + 1} (${SHELF_TYPE_NAMES[shelf.type]}) に配置する商品を選択`, candidates, sel => {
+      closeModal();
+      placeItemToShelf(shelfIndex, sel.productId);
+    });
+  }
+  // 型とproductIdから空き棚探し配置
+  function openShelfPlacementModalByTypeAndProduct(type, productId){
+    let targetShelfIndex = shelves.findIndex(s => s.type === type && s.purchased && (s.items.length === 0 || s.items.reduce((sum,i)=>sum+i.count,0)<MAX_ITEMS_PER_SHELF));
+    if(targetShelfIndex < 0){
+      alert("空きのある棚がありません。棚を購入してください。");
+      return;
+    }
+    placeItemToShelf(targetShelfIndex, productId);
+  }
+
+  // 棚に商品配置（10個単位）
+  function placeItemToShelf(shelfIndex, productId){
+    let shelf = shelves[shelfIndex];
+    if(!shelf.purchased){
+      alert("この棚は購入されていません。");
+      return;
+    }
+    let ownedIdx = findOwnedItemIndex(shelf.type, productId);
+    if(ownedIdx < 0){
+      alert("所持商品がありません。");
+      return;
+    }
+    let ownedItem = ownedItems[ownedIdx];
+    if(ownedItem.count < 10){
+      alert("所持商品が10個以上必要です。");
+      return;
+    }
+    let totalCount = shelf.items.reduce((sum,i)=>sum+i.count,0);
+    if(totalCount + 10 > MAX_ITEMS_PER_SHELF){
+      alert("棚の空きがありません。");
+      return;
+    }
+    // 同じ商品が棚にあれば足す
+    let shelfItemIdx = shelf.items.findIndex(i => i.productId === productId);
+    if(shelfItemIdx >= 0){
+      shelf.items[shelfItemIdx].count += 10;
+    } else {
+      shelf.items.push({productId, count:10});
+    }
+    ownedItem.count -= 10;
+    if(ownedItem.count === 0){
+      ownedItems.splice(ownedIdx,1);
+    }
+    renderShelves();
+  }
+
+  // --- 時間・お金表示 ---
+  function updateTimeDisplay(){
+    timeDisplay.textContent = `日数: ${dayCount}`;
+  }
+  function updateMoneyDisplay(){
+    moneyDisplay.textContent = `所持金: ${toLocaleStr(money)} 円`;
+  }
+
+  // --- 客管理 ---
+  const CUSTOMER_RADIUS = 15;
+  let customers = [];
+  let customerElements = new Map();
+  let customerIdCounter = 0;
+
+  // 客の範囲（store内）
+  const bounds = {
+    xMin: 10,
+    xMax: window.innerWidth - 10,
+    yMin: 50, // ヘッダー下
+    yMax: window.innerHeight - 70 // ボタン上
+  };
+
+  // 商品一覧を1次元でまとめる棚の商品購入用（全商品）
+  const ALL_PRODUCTS = [
+    ...BOOK_PRODUCTS.map(p => ({...p, type:"book"})),
+    ...NORMAL_PRODUCTS.map(p => ({...p, type:"normal"})),
+    ...COLD_PRODUCTS.map(p => ({...p, type:"cold"}))
+  ];
+
+  // 商品が置かれている棚を探す
+  function findShelfWithProduct(type, productId){
+    return shelves.findIndex(shelf => shelf.purchased && shelf.type === type && shelf.items.some(i => i.productId === productId && i.count > 0));
+  }
+
+  // 商品購入処理（1〜3個ランダム）
+  function customerPurchase(customer){
+    // 買う個数決定(1〜3)
+    const buyCount = Math.floor(Math.random()*3) + 1;
+
+    // 置いてある商品からランダムに選ぶ（棚に10個以上残っているものに限定しないが在庫0は買えない）
+    let availableProducts = [];
+    shelves.forEach(shelf => {
+      if(!shelf.purchased) return;
+      shelf.items.forEach(item => {
+        if(item.count > 0) availableProducts.push({type: shelf.type, productId: item.productId});
+      });
+    });
+    if(availableProducts.length === 0) return; // 買うもの無し
+
+    for(let i=0; i<buyCount; i++){
+      if(availableProducts.length === 0) break;
+      // ランダムに選択
+      let idx = Math.floor(Math.random()*availableProducts.length);
+      let chosen = availableProducts[idx];
+
+      // 棚を探す
+      let shelfIndex = findShelfWithProduct(chosen.type, chosen.productId);
+      if(shelfIndex < 0) {
+        availableProducts.splice(idx,1);
+        continue;
+      }
+      let shelf = shelves[shelfIndex];
+      // 商品個数を1減らす
+      let shelfItem = shelf.items.find(i => i.productId === chosen.productId);
+      if(shelfItem && shelfItem.count > 0){
+        shelfItem.count--;
+        // 収益を加算
+        let prod = getProductByTypeAndId(chosen.type, chosen.productId);
+        money += prod.price;
+      }
+
+      // 個数が0ならavailableProductsから削除
+      if(shelfItem && shelfItem.count <= 0){
+        availableProducts = availableProducts.filter(p => !(p.type === chosen.type && p.productId === chosen.productId));
+      }
+    }
+    updateMoneyDisplay();
+    renderShelves();
+  }
+
+  // 客生成
+  function spawnCustomer(){
+    if(customers.length >= 150) return; // 多すぎは制限（1日100人目標で余裕）
+
+    let cust = {
+      id: customerIdCounter++,
+      x: randomRange(bounds.xMin, bounds.xMax),
+      y: randomRange(bounds.yMin, bounds.yMax),
+      vx: (Math.random() * 2 - 1) * 1.5,
+      vy: (Math.random() * 2 - 1) * 1.5,
+      enterTime: elapsedSeconds,
+      stayDuration: 15 + Math.random() * 5, // 15秒前後
+      state: "wandering", // wandering, leaving
+      destX: null,
+      destY: null
+    };
+    customers.push(cust);
+
+    let el = document.createElement("div");
+    el.className = "customer";
+    customerArea.appendChild(el);
+    customerElements.set(cust.id, el);
+  }
+
+  // ランダム範囲
+  function randomRange(min,max){return Math.random()*(max-min)+min;}
+
+  // 客の更新
+  function updateCustomers(delta){
+    let toRemove = [];
+
+    customers.forEach(cust => {
+      if(cust.state === "wandering"){
+        // ランダム移動（速度制限付き）
+        cust.vx += (Math.random() - 0.5) * 0.4;
+        cust.vy += (Math.random() - 0.5) * 0.4;
+        // 速度制限
+        const maxSpeed = 1.5;
+        cust.vx = Math.max(-maxSpeed, Math.min(maxSpeed, cust.vx));
+        cust.vy = Math.max(-maxSpeed, Math.min(maxSpeed, cust.vy));
+
+        cust.x += cust.vx;
+        cust.y += cust.vy;
+
+        // 壁当たり判定（bounds内に戻す）
+        if(cust.x < bounds.xMin) { cust.x = bounds.xMin; cust.vx *= -1; }
+        if(cust.x > bounds.xMax) { cust.x = bounds.xMax; cust.vx *= -1; }
+        if(cust.y < bounds.yMin) { cust.y = bounds.yMin; cust.vy *= -1; }
+        if(cust.y > bounds.yMax) { cust.y = bounds.yMax; cust.vy *= -1; }
+
+        // 滞在時間経過したら退出開始
+        if(elapsedSeconds - cust.enterTime >= cust.stayDuration){
+          cust.state = "leaving";
+
+          // 退出方向は画面外のランダムな一辺
+          const side = Math.floor(Math.random()*4);
+          switch(side){
+            case 0: cust.destX = -30; cust.destY = randomRange(bounds.yMin, bounds.yMax); break;
+            case 1: cust.destX = window.innerWidth + 30; cust.destY = randomRange(bounds.yMin, bounds.yMax); break;
+            case 2: cust.destX = randomRange(bounds.xMin, bounds.xMax); cust.destY = -30; break;
+            case 3: cust.destX = randomRange(bounds.xMin, bounds.xMax); cust.destY = window.innerHeight + 30; break;
+          }
+          // 購入処理
+          customerPurchase(cust);
+        }
+      } else if(cust.state === "leaving"){
+        // 退出移動: 速度一定でdestへ向かう
+        let dx = cust.destX - cust.x;
+        let dy = cust.destY - cust.y;
+        let dist = Math.sqrt(dx*dx + dy*dy);
+        if(dist < 2){
+          toRemove.push(cust.id);
+          return;
+        }
+        const speed = 2.5;
+        cust.x += (dx / dist) * speed;
+        cust.y += (dy / dist) * speed;
+      }
+
+      // DOM更新
+      let el = customerElements.get(cust.id);
+      if(el){
+        el.style.transform = `translate(${cust.x - CUSTOMER_RADIUS}px, ${cust.y - CUSTOMER_RADIUS}px)`;
+      }
+    });
+
+    // 退出した客削除
+    toRemove.forEach(id => {
+      let idx = customers.findIndex(c => c.id === id);
+      if(idx >= 0){
+        customers.splice(idx,1);
+      }
+      let el = customerElements.get(id);
+      if(el){
+        el.remove();
+        customerElements.delete(id);
+      }
+    });
+  }
+
+  // --- ゲームループ ---
+  function update(delta){
+    elapsedSeconds += delta;
+
+    updateCustomers(delta);
+
+    if(elapsedSeconds >= dayCount * DAY_SECONDS){
+      dayCount++;
+      updateTimeDisplay();
+
+      money -= MAINTENANCE_FEE_PER_DAY;
+      if(money < 0) money = 0;
+      updateMoneyDisplay();
+    }
+  }
+
+  // --- 初期化 ---
+  function init(){
+    // 棚は全て未購入、商品も空にする
+    shelves.forEach(shelf => shelf.purchased = false);
+    shelves.forEach(shelf => shelf.items = []);
+
+    renderShelves();
+    updateMoneyDisplay();
+    updateTimeDisplay();
+
+    // 初期客を2人spawn
+    spawnCustomer();
+    spawnCustomer();
+  }
+
+  // --- メインループ ---
+  let lastTime = null;
+  function mainLoop(time){
+    if(!lastTime) lastTime = time;
+    let deltaMs = time - lastTime;
+    lastTime = time;
+    update(deltaMs/1000);
+    requestAnimationFrame(mainLoop);
+  }
+
+  // --- 定期的に新規客追加 ---
+  setInterval(() => {
+    // 1日平均100人、1日600秒、なので6秒に1人程度spawn
+    if(customers.length < 20) spawnCustomer();
+  }, 6000);
+
+  // --- スタート ---
+  init();
+  requestAnimationFrame(mainLoop);
+
+})();
+</script>
+
+</body>
+</html>
